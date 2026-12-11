@@ -25,6 +25,7 @@ class TennisBallDetector(TargetDetector):
         self.min_radius_px = float(min_radius_px)
         self.min_circularity = float(min_circularity)
         self.use_roi = bool(use_roi)
+        self.last_used_roi = False
         self._kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
 
     def _detect_in_region(
@@ -79,4 +80,17 @@ class TennisBallDetector(TargetDetector):
         frame: FramePacket,
         roi_hint: tuple[int, int, int, int] | None = None,
     ) -> Detection | None:
+        self.last_used_roi = False
+        if self.use_roi and roi_hint is not None:
+            rx, ry, rw, rh = roi_hint
+            x0 = max(0, int(rx))
+            y0 = max(0, int(ry))
+            x1 = min(frame.width, int(rx + rw))
+            y1 = min(frame.height, int(ry + rh))
+            if (x1 - x0) >= int(self.min_radius_px * 2) and (y1 - y0) >= int(self.min_radius_px * 2):
+                crop = frame.image[y0:y1, x0:x1]
+                det = self._detect_in_region(crop, x0, y0, frame.width, frame.height)
+                if det is not None:
+                    self.last_used_roi = True
+                    return det
         return self._detect_in_region(frame.image, 0, 0, frame.width, frame.height)
