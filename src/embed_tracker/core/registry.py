@@ -6,6 +6,7 @@ from embed_tracker.actuators.pca9685_laser import PCA9685LaserActuator
 from embed_tracker.controllers.direct import DirectHomographyController
 from embed_tracker.controllers.homography import TurretCalibrator
 from embed_tracker.detectors.tennis_ball import TennisBallDetector
+from embed_tracker.estimators.kalman import KalmanEstimator
 from embed_tracker.estimators.passthrough import PassThroughEstimator
 from embed_tracker.sources.picamera2_src import PiCamera2Source
 from embed_tracker.sources.synthetic import SyntheticSource
@@ -75,6 +76,7 @@ def build_default_registry() -> ComponentRegistry:
 
     reg.register_detector("tennis_ball", TennisBallDetector)
     reg.register_estimator("passthrough", PassThroughEstimator)
+    reg.register_estimator("kalman", KalmanEstimator)
     reg.register_controller("direct_homography", DirectHomographyController)
 
     reg.register_actuator("mock", lambda cfg, **kw: MockActuator(cfg["servo"]))
