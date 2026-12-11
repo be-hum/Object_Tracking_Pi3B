@@ -1,0 +1,56 @@
+{
+  "pipeline": {
+    "source": {
+      "type": "picamera2",
+      "params": {
+        "size": [640, 480],
+        "fps": 30,
+        "drop_oldest": false
+      }
+    },
+    "detector": {
+      "type": "tennis_ball",
+      "params": {
+        "use_roi": false
+      }
+    },
+    "estimator": {
+      "type": "passthrough",
+      "params": {}
+    },
+    "controller": {
+      "type": "direct_homography",
+      "params": {}
+    },
+    "actuator": {
+      "type": "pca9685_laser",
+      "params": {}
+    }
+  },
+  "servo": {
+    "bus": 1,
+    "address": 64,
+    "freq_hz": 50,
+    "min_us": 500,
+    "max_us": 2400,
+    "pan_channel": 1,
+    "tilt_channel": 0,
+    "pan_min": 60.0,
+    "pan_max": 120.0,
+    "tilt_min": 60.0,
+    "tilt_max": 120.0,
+    "pan_center": 90.0,
+    "tilt_center": 90.0
+  },
+  "laser": {
+    "gpio_pin": 12,
+    "active_high": true
+  },
+  "tracking": {
+    "control_hz": 30.0,
+    "lost_timeout_s": 0.5
+  },
+  "calibration": {
+    "points": []
+  }
+}
