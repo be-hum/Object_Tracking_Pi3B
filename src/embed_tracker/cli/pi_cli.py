@@ -133,8 +133,13 @@ def _handle_servo(args: argparse.Namespace, cfg: dict[str, Any]) -> int:
 
 
 def _handle_track(args: argparse.Namespace, cfg: dict[str, Any]) -> int:
+    from embed_tracker.preview.mjpeg import MjpegPreviewServer
+
     reg = build_default_registry()
     source, detector, estimator, controller, actuator = reg.build_pipeline(cfg)
+    preview = MjpegPreviewServer(host="127.0.0.1", port=args.preview_port) if args.preview else None
+    if preview is not None:
+        preview.start()
     runner = PipelineRunner(
         source=source,
         detector=detector,
@@ -144,6 +149,7 @@ def _handle_track(args: argparse.Namespace, cfg: dict[str, Any]) -> int:
         control_hz=float(cfg["tracking"]["control_hz"]),
         metrics_path=args.metrics_out,
         armed=bool(args.armed),
+        preview_callback=preview.update if preview is not None else None,
     )
 
     def _sig_handler(signum: int, frame: Any) -> None:
@@ -152,7 +158,11 @@ def _handle_track(args: argparse.Namespace, cfg: dict[str, Any]) -> int:
     signal.signal(signal.SIGINT, _sig_handler)
     signal.signal(signal.SIGTERM, _sig_handler)
 
-    records = runner.run(max_frames=args.max_frames, duration_s=args.duration)
+    try:
+        records = runner.run(max_frames=args.max_frames, duration_s=args.duration)
+    finally:
+        if preview is not None:
+            preview.stop()
     print(json.dumps({"frames": len(records), "metrics_out": args.metrics_out}))
     return 0
 
@@ -187,6 +197,8 @@ def main(argv: list[str] | None = None) -> int:
     track_p.add_argument("--duration", type=float, default=None)
     track_p.add_argument("--max-frames", type=int, default=None)
     track_p.add_argument("--metrics-out", default="results/latest.jsonl")
+    track_p.add_argument("--preview", action="store_true")
+    track_p.add_argument("--preview-port", type=int, default=8088)
 
     args = parser.parse_args(argv)
     cfg = load_config(args.config)

@@ -76,6 +76,8 @@ class RemotePiClient:
         duration_s: float | None = None,
         metrics_rel: str = "results/latest.jsonl",
         local_metrics_out: str | Path | None = None,
+        preview: bool = False,
+        preview_port: int = 8088,
     ) -> str:
         parts = [
             f"--config {shlex.quote(config_rel)}",
@@ -86,10 +88,16 @@ class RemotePiClient:
             parts.append("--armed")
         if duration_s is not None:
             parts.append(f"--duration {float(duration_s)}")
+        if preview:
+            parts.append(f"--preview --preview-port {int(preview_port)}")
         out = self.run_pi_cli(" ".join(parts))
         if local_metrics_out is not None:
             self.fetch_file(metrics_rel, local_metrics_out)
         return out
+
+    def preview_tunnel_cmd(self, port: int = 8088) -> list[str]:
+        p = int(port)
+        return ["ssh", "-N", "-L", f"{p}:127.0.0.1:{p}", self.host]
 
 
 class RemoteServoSession:

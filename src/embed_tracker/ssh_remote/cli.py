@@ -29,6 +29,8 @@ def main(argv: list[str] | None = None) -> int:
     p_track.add_argument("--armed", action="store_true")
     p_track.add_argument("--duration", type=float, default=None)
     p_track.add_argument("--out", default="results/latest.jsonl")
+    p_track.add_argument("--preview", action="store_true")
+    p_track.add_argument("--preview-port", type=int, default=8088)
 
     p_bench = sub.add_parser("bench")
     p_bench.add_argument("run_a")
@@ -52,7 +54,18 @@ def main(argv: list[str] | None = None) -> int:
             print(client.servo_release())
         return 0
     if args.command == "track":
-        print(client.track(config_rel=args.config, armed=args.armed, duration_s=args.duration, local_metrics_out=args.out))
+        if args.preview:
+            print("Preview tunnel:", " ".join(client.preview_tunnel_cmd(args.preview_port)))
+        print(
+            client.track(
+                config_rel=args.config,
+                armed=args.armed,
+                duration_s=args.duration,
+                local_metrics_out=args.out,
+                preview=args.preview,
+                preview_port=args.preview_port,
+            )
+        )
         return 0
     if args.command == "bench":
         if args.compare:
