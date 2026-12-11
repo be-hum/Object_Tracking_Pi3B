@@ -5,6 +5,7 @@ from embed_tracker.actuators.mock import MockActuator
 from embed_tracker.actuators.pca9685_laser import PCA9685LaserActuator
 from embed_tracker.controllers.direct import DirectHomographyController
 from embed_tracker.controllers.homography import TurretCalibrator
+from embed_tracker.controllers.profiled import ProfiledHomographyController
 from embed_tracker.detectors.tennis_ball import TennisBallDetector
 from embed_tracker.estimators.kalman import KalmanEstimator
 from embed_tracker.estimators.passthrough import PassThroughEstimator
@@ -78,6 +79,7 @@ def build_default_registry() -> ComponentRegistry:
     reg.register_estimator("passthrough", PassThroughEstimator)
     reg.register_estimator("kalman", KalmanEstimator)
     reg.register_controller("direct_homography", DirectHomographyController)
+    reg.register_controller("profiled_homography", ProfiledHomographyController)
 
     reg.register_actuator("mock", lambda cfg, **kw: MockActuator(cfg["servo"]))
     reg.register_actuator(

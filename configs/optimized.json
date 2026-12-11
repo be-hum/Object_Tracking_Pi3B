@@ -1,0 +1,36 @@
+{
+  "pipeline": {
+    "source": {
+      "type": "picamera2",
+      "params": {
+        "size": [640, 480],
+        "fps": 30,
+        "drop_oldest": true
+      }
+    },
+    "detector": {
+      "type": "tennis_ball",
+      "params": {
+        "use_roi": true
+      }
+    },
+    "estimator": {
+      "type": "kalman",
+      "params": {
+        "lead_time_s": 0.03
+      }
+    },
+    "controller": {
+      "type": "profiled_homography",
+      "params": {
+        "deadband_enter_deg": 0.7,
+        "deadband_exit_deg": 1.3,
+        "max_step_deg": 3.5
+      }
+    },
+    "actuator": {
+      "type": "pca9685_laser",
+      "params": {}
+    }
+  }
+}
