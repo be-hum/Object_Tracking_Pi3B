@@ -87,7 +87,8 @@ class TennisBallDetector(TargetDetector):
             y0 = max(0, int(ry))
             x1 = min(frame.width, int(rx + rw))
             y1 = min(frame.height, int(ry + rh))
-            if (x1 - x0) >= int(self.min_radius_px * 2) and (y1 - y0) >= int(self.min_radius_px * 2):
+            min_dim = max(1, int(self.min_radius_px * 2))
+            if (x1 - x0) >= min_dim and (y1 - y0) >= min_dim:
                 crop = frame.image[y0:y1, x0:x1]
                 det = self._detect_in_region(crop, x0, y0, frame.width, frame.height)
                 if det is not None:

@@ -121,33 +121,35 @@ class PCA9685LaserActuator(TurretActuator):
     def release(self) -> None:
         try:
             self._write_laser(False)
-        finally:
-            if self._bus is not None:
-                try:
-                    addr = int(self.servo_cfg["address"])
-                    self._bus.write_i2c_block_data(addr, _ALL_LED_ON_L, [0, 0, 0, 0x10])
-                except Exception:
-                    pass
+        except Exception:
+            pass
+        if self._bus is not None:
+            try:
+                addr = int(self.servo_cfg["address"])
+                self._bus.write_i2c_block_data(addr, _ALL_LED_ON_L, [0, 0, 0, 0x10])
+            except Exception:
+                pass
         self.current_pose = TurretPose(self.current_pose.pan_deg, self.current_pose.tilt_deg, False)
 
     def emergency_stop(self) -> None:
         self._armed = False
         try:
             self.release()
-        finally:
-            if self._gpio is not None and self._gpio_handle is not None:
-                try:
-                    self._gpio.gpio_free(self._gpio_handle, int(self.laser_cfg["gpio_pin"]))
-                except Exception:
-                    pass
-                try:
-                    self._gpio.gpiochip_close(self._gpio_handle)
-                except Exception:
-                    pass
-                self._gpio_handle = None
-            if self._bus is not None:
-                try:
-                    self._bus.close()
-                except Exception:
-                    pass
-                self._bus = None
+        except Exception:
+            pass
+        if self._gpio is not None and self._gpio_handle is not None:
+            try:
+                self._gpio.gpio_free(self._gpio_handle, int(self.laser_cfg["gpio_pin"]))
+            except Exception:
+                pass
+            try:
+                self._gpio.gpiochip_close(self._gpio_handle)
+            except Exception:
+                pass
+            self._gpio_handle = None
+        if self._bus is not None:
+            try:
+                self._bus.close()
+            except Exception:
+                pass
+            self._bus = None

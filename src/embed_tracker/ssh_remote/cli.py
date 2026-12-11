@@ -20,9 +20,18 @@ def main(argv: list[str] | None = None) -> int:
     p_set = servo_sub.add_parser("set")
     p_set.add_argument("pan", type=float)
     p_set.add_argument("tilt", type=float)
+    p_move = servo_sub.add_parser("move")
+    p_move.add_argument("pan", type=float)
+    p_move.add_argument("tilt", type=float)
+    p_move.add_argument("--duration", type=float, default=0.5)
     servo_sub.add_parser("center")
     servo_sub.add_parser("sweep")
     servo_sub.add_parser("release")
+    servo_sub.add_parser("status")
+
+    p_cal = sub.add_parser("calibrate")
+    p_cal.add_argument("--points-json", required=True)
+    p_cal.add_argument("--out-config", default="configs/optimized.json")
 
     p_track = sub.add_parser("track")
     p_track.add_argument("--config", default="configs/baseline.json")
@@ -46,12 +55,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "servo":
         if args.servo_cmd == "set":
             print(client.servo_set(args.pan, args.tilt))
+        elif args.servo_cmd == "move":
+            print(client.servo_move(args.pan, args.tilt, duration=args.duration))
         elif args.servo_cmd == "center":
             print(client.servo_center())
         elif args.servo_cmd == "sweep":
             print(client.servo_sweep())
         elif args.servo_cmd == "release":
             print(client.servo_release())
+        elif args.servo_cmd == "status":
+            print(client.servo_status())
+        return 0
+    if args.command == "calibrate":
+        print(client.calibrate(args.points_json, out_config_rel=args.out_config))
         return 0
     if args.command == "track":
         if args.preview:

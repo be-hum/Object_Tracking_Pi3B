@@ -19,7 +19,9 @@ class RemotePiClient:
         self.remote_dir = remote_dir
         self._runner = runner
 
-    def _validate_angle(self, val: float, name: str) -> float:
+    def _validate_angle(self, val: Any, name: str) -> float:
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            raise ValueError(f"Expected numeric {name}: {val!r}")
         f = float(val)
         if not math.isfinite(f):
             raise ValueError(f"Non-finite {name}: {val}")
@@ -42,11 +44,12 @@ class RemotePiClient:
         if getattr(res, "returncode", 0) != 0:
             raise RuntimeError("rsync deploy failed")
 
-    def run_pi_cli(self, pi_args: str) -> str:
+    def run_pi_cli(self, pi_args: str, allocate_tty: bool = False) -> str:
         remote_cmd = (
             f"cd {self.remote_dir} && PYTHONPATH=src /usr/bin/python3 -m embed_tracker.cli.pi_cli {pi_args}"
         )
-        res = self._runner(["ssh", self.host, remote_cmd], check=True, text=True, capture_output=True)
+        ssh_cmd = ["ssh", "-tt", self.host, remote_cmd] if allocate_tty else ["ssh", self.host, remote_cmd]
+        res = self._runner(ssh_cmd, check=True, text=True, capture_output=True)
         return res.stdout
 
     def fetch_file(self, remote_rel_path: str, local_path: str | Path) -> Path:
@@ -60,6 +63,14 @@ class RemotePiClient:
         t = self._validate_angle(tilt, "tilt")
         return self.run_pi_cli(f"servo set {p} {t}")
 
+    def servo_move(self, pan: float, tilt: float, duration: float = 0.5) -> str:
+        p = self._validate_angle(pan, "pan")
+        t = self._validate_angle(tilt, "tilt")
+        d = self._validate_angle(duration, "duration")
+        if d < 0:
+            raise ValueError(f"duration must be >= 0: {d}")
+        return self.run_pi_cli(f"servo move {p} {t} --duration {d}")
+
     def servo_center(self) -> str:
         return self.run_pi_cli("servo center")
 
@@ -68,6 +79,19 @@ class RemotePiClient:
 
     def servo_release(self) -> str:
         return self.run_pi_cli("servo release")
+
+    def servo_status(self) -> str:
+        return self.run_pi_cli("servo status")
+
+    def calibrate(self, points_json_local: str | Path, out_config_rel: str = "configs/optimized.json") -> str:
+        remote_pts = "results/calib_points.json"
+        self._runner(
+            ["scp", str(Path(points_json_local)), f"{self.host}:{self.remote_dir}/{remote_pts}"],
+            check=True,
+        )
+        return self.run_pi_cli(
+            f"calibrate --points-json {shlex.quote(remote_pts)} --out-config {shlex.quote(out_config_rel)}"
+        )
 
     def track(
         self,
@@ -90,7 +114,14 @@ class RemotePiClient:
             parts.append(f"--duration {float(duration_s)}")
         if preview:
             parts.append(f"--preview --preview-port {int(preview_port)}")
-        out = self.run_pi_cli(" ".join(parts))
+        try:
+            out = self.run_pi_cli(" ".join(parts), allocate_tty=(duration_s is None))
+        except KeyboardInterrupt:
+            try:
+                self.servo_release()
+            except Exception:
+                pass
+            raise
         if local_metrics_out is not None:
             self.fetch_file(metrics_rel, local_metrics_out)
         return out
@@ -136,7 +167,13 @@ class RemoteServoSession:
         return json.loads(line)
 
     def set_angles(self, pan: float, tilt: float) -> dict[str, Any]:
-        return self.send({"cmd": "set", "pan": float(pan), "tilt": float(tilt)})
+        if isinstance(pan, bool) or isinstance(tilt, bool):
+            raise ValueError("Angles must be numeric, not bool")
+        fpan = float(pan)
+        ftilt = float(tilt)
+        if not (math.isfinite(fpan) and math.isfinite(ftilt)):
+            raise ValueError(f"Non-finite angles: pan={pan}, tilt={tilt}")
+        return self.send({"cmd": "set", "pan": fpan, "tilt": ftilt})
 
     def center(self) -> dict[str, Any]:
         return self.send({"cmd": "center"})

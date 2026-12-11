@@ -67,11 +67,12 @@ class KalmanEstimator(StateEstimator):
             self._last_seen_ns = timestamp_ns
             return TargetState(detection.u, detection.v, 0.0, 0.0, True, detection.confidence, timestamp_ns)
 
-        dt = max(1e-4, min(0.5, (timestamp_ns - (self._last_ts_ns or timestamp_ns)) / 1e9))
+        prev_ts = self._last_ts_ns if self._last_ts_ns is not None else timestamp_ns
+        dt = max(1e-4, min(0.5, (timestamp_ns - prev_ts) / 1e9))
         self._last_ts_ns = timestamp_ns
-        self._predict(dt)
 
         if detection is not None:
+            self._predict(dt)
             H = np.array([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]], dtype=np.float64)
             R = np.eye(2, dtype=np.float64) * self.measurement_noise
             z = np.array([[detection.u], [detection.v]], dtype=np.float64)
@@ -84,8 +85,16 @@ class KalmanEstimator(StateEstimator):
             visible = True
             conf = detection.confidence
         else:
-            since_seen = (timestamp_ns - (self._last_seen_ns or timestamp_ns)) / 1e9
-            visible = since_seen <= self.max_coast_s
+            last_seen = self._last_seen_ns if self._last_seen_ns is not None else timestamp_ns
+            since_seen = (timestamp_ns - last_seen) / 1e9
+            if since_seen <= self.max_coast_s:
+                self._predict(dt)
+                visible = True
+            else:
+                # Target lost beyond coast window: freeze state instead of drifting covariance unboundedly.
+                self._x[2, 0] = 0.0
+                self._x[3, 0] = 0.0
+                visible = False
             conf = 0.0
 
         lead = self.lead_time_s if visible else 0.0

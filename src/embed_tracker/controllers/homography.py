@@ -1,9 +1,39 @@
 """Normalized image (u, v) -> turret (pan_deg, tilt_deg) Homography calibrator."""
 
+import math
 from typing import Any
 import cv2
 import numpy as np
 from embed_tracker.actuators.mock import clamp_angle
+
+
+def _finite_float(val: Any, name: str) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"Expected numeric {name}: {val!r}")
+    f = float(val)
+    if not math.isfinite(f):
+        raise ValueError(f"Non-finite {name}: {val}")
+    return f
+
+
+def _is_non_degenerate_2d(pts: np.ndarray, min_sv: float = 1e-3) -> bool:
+    if len(pts) < 4:
+        return False
+    centered = pts - np.mean(pts, axis=0, keepdims=True)
+    _, sv, _ = np.linalg.svd(centered, full_matrices=False)
+    if len(sv) < 2 or sv[1] < min_sv:
+        return False
+    # For minimal 4-point fits, reject if any 3 of 4 points are nearly collinear.
+    if len(pts) == 4:
+        for skip in range(4):
+            tri = np.delete(pts, skip, axis=0)
+            area2 = abs(
+                (tri[1, 0] - tri[0, 0]) * (tri[2, 1] - tri[0, 1])
+                - (tri[1, 1] - tri[0, 1]) * (tri[2, 0] - tri[0, 0])
+            )
+            if area2 < 1e-4:
+                return False
+    return True
 
 
 class TurretCalibrator:
@@ -14,46 +44,65 @@ class TurretCalibrator:
             self.set_points(points)
 
     def set_points(self, points: list[dict[str, Any]]) -> None:
-        self.points = [
+        cleaned = [
             {
-                "u": float(p["u"]),
-                "v": float(p["v"]),
-                "pan": float(p["pan"]),
-                "tilt": float(p["tilt"]),
+                "u": _finite_float(p["u"], "u"),
+                "v": _finite_float(p["v"], "v"),
+                "pan": _finite_float(p["pan"], "pan"),
+                "tilt": _finite_float(p["tilt"], "tilt"),
             }
             for p in points
         ]
+        self.points = cleaned
         self._fit()
 
     def upsert_point(self, u: float, v: float, pan: float, tilt: float, tol_deg: float = 0.5) -> None:
+        fu = _finite_float(u, "u")
+        fv = _finite_float(v, "v")
+        fpan = _finite_float(pan, "pan")
+        ftilt = _finite_float(tilt, "tilt")
         for p in self.points:
-            if abs(p["pan"] - pan) <= tol_deg and abs(p["tilt"] - tilt) <= tol_deg:
-                p["u"], p["v"], p["pan"], p["tilt"] = float(u), float(v), float(pan), float(tilt)
+            if abs(p["pan"] - fpan) <= tol_deg and abs(p["tilt"] - ftilt) <= tol_deg:
+                p["u"], p["v"], p["pan"], p["tilt"] = fu, fv, fpan, ftilt
                 self._fit()
                 return
-        self.points.append({"u": float(u), "v": float(v), "pan": float(pan), "tilt": float(tilt)})
+        self.points.append({"u": fu, "v": fv, "pan": fpan, "tilt": ftilt})
         self._fit()
+
+    def _deduped_points(self) -> list[dict[str, float]]:
+        unique: list[dict[str, float]] = []
+        for p in self.points:
+            if any(abs(p["u"] - q["u"]) < 1e-4 and abs(p["v"] - q["v"]) < 1e-4 for q in unique):
+                continue
+            unique.append(p)
+        return unique
 
     def _fit(self) -> None:
         self.homography = None
-        if len(self.points) < 4:
+        pts = self._deduped_points()
+        if len(pts) < 4:
             return
-        src = np.array([[p["u"], p["v"]] for p in self.points], dtype=np.float64)
-        dst = np.array([[p["pan"], p["tilt"]] for p in self.points], dtype=np.float64)
-        if np.ptp(src[:, 0]) < 1e-3 or np.ptp(src[:, 1]) < 1e-3:
+        src = np.array([[p["u"], p["v"]] for p in pts], dtype=np.float64)
+        dst = np.array([[p["pan"], p["tilt"]] for p in pts], dtype=np.float64)
+        if not _is_non_degenerate_2d(src, min_sv=1e-3) or not _is_non_degenerate_2d(dst, min_sv=0.5):
             return
-        method = cv2.RANSAC if len(self.points) >= 6 else 0
+        method = cv2.RANSAC if len(pts) >= 6 else 0
         H, _ = cv2.findHomography(src, dst, method, 2.0)
-        if H is not None and np.isfinite(H).all():
-            self.homography = H
+        if H is None or not np.isfinite(H).all():
+            return
+        if abs(float(np.linalg.det(H))) <= 1e-6:
+            return
+        self.homography = H
 
     @property
     def is_calibrated(self) -> bool:
         return self.homography is not None
 
     def predict(self, u: float, v: float, servo_cfg: dict[str, Any]) -> tuple[float, float]:
-        u_c = max(0.0, min(1.0, float(u)))
-        v_c = max(0.0, min(1.0, float(v)))
+        fu = _finite_float(u, "u")
+        fv = _finite_float(v, "v")
+        u_c = max(0.0, min(1.0, fu))
+        v_c = max(0.0, min(1.0, fv))
         if self.homography is not None:
             pts = np.array([[[u_c, v_c]]], dtype=np.float64)
             mapped = cv2.perspectiveTransform(pts, self.homography)[0][0]

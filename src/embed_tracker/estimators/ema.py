@@ -16,7 +16,15 @@ class EmaEstimator(StateEstimator):
 
     def update(self, detection: Detection | None, timestamp_ns: int) -> TargetState:
         if detection is None:
-            return TargetState(self._u or 0.5, self._v or 0.5, 0.0, 0.0, False, 0.0, timestamp_ns)
+            return TargetState(
+                self._u if self._u is not None else 0.5,
+                self._v if self._v is not None else 0.5,
+                0.0,
+                0.0,
+                False,
+                0.0,
+                timestamp_ns,
+            )
         if self._u is None or self._v is None:
             self._u, self._v = detection.u, detection.v
         else:

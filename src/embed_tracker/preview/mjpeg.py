@@ -4,8 +4,9 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from urllib.parse import urlsplit
 import cv2
-from embed_tracker.core.types import Detection, FramePacket, TurretCommand
+from embed_tracker.core.types import Detection, FramePacket, TargetState, TurretCommand
 
 
 def annotate_frame(
@@ -13,6 +14,7 @@ def annotate_frame(
     det: Detection | None,
     roi_hint: tuple[int, int, int, int] | None,
     cmd: TurretCommand | None,
+    state: TargetState | None = None,
 ) -> bytes:
     canvas = pkt.image.copy()
     if roi_hint is not None:
@@ -21,6 +23,9 @@ def annotate_frame(
     if det is not None:
         cx, cy = int(det.u * pkt.width), int(det.v * pkt.height)
         cv2.circle(canvas, (cx, cy), max(4, int(det.radius_px)), (0, 255, 0), 2)
+    if state is not None and state.visible:
+        px, py = int(state.u * pkt.width), int(state.v * pkt.height)
+        cv2.drawMarker(canvas, (px, py), (255, 0, 255), cv2.MARKER_CROSS, 14, 2)
     if cmd is not None:
         cv2.putText(
             canvas,
@@ -53,8 +58,9 @@ class MjpegPreviewServer:
         det: Detection | None,
         roi_hint: tuple[int, int, int, int] | None,
         cmd: TurretCommand | None,
+        state: TargetState | None = None,
     ) -> None:
-        jpg = annotate_frame(pkt, det, roi_hint, cmd)
+        jpg = annotate_frame(pkt, det, roi_hint, cmd, state=state)
         if jpg:
             with self._lock:
                 self._latest_jpeg = jpg
@@ -67,7 +73,8 @@ class MjpegPreviewServer:
                 pass
 
             def do_GET(self) -> None:
-                if self.path == "/snapshot.jpg":
+                route = urlsplit(self.path).path
+                if route == "/snapshot.jpg":
                     with parent._lock:
                         jpg = parent._latest_jpeg
                     self.send_response(200)
@@ -75,7 +82,7 @@ class MjpegPreviewServer:
                     self.send_header("Content-Length", str(len(jpg)))
                     self.end_headers()
                     self.wfile.write(jpg)
-                elif self.path == "/stream.mjpg":
+                elif route == "/stream.mjpg":
                     self.send_response(200)
                     self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
                     self.end_headers()

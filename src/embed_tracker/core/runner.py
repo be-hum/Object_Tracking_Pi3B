@@ -89,6 +89,7 @@ class PipelineRunner:
                     break
 
                 t0 = time.monotonic_ns()
+                cycle_start_s = time.monotonic()
                 pkt = self.source.read(timeout_s=0.5)
                 if pkt is None:
                     break
@@ -110,7 +111,10 @@ class PipelineRunner:
                 t3 = time.monotonic_ns()
 
                 if self.preview_callback is not None:
-                    self.preview_callback(pkt, det, roi_hint, cmd)
+                    try:
+                        self.preview_callback(pkt, det, roi_hint, cmd, state)
+                    except TypeError:
+                        self.preview_callback(pkt, det, roi_hint, cmd)
 
                 delta = abs(pose.pan_deg - prev_pan) + abs(pose.tilt_deg - prev_tilt)
                 metric = CycleMetrics(
@@ -131,7 +135,7 @@ class PipelineRunner:
                 if metrics_file is not None:
                     metrics_file.write(json.dumps(metric.to_dict()) + "\n")
 
-                elapsed = time.monotonic() - now_s
+                elapsed = time.monotonic() - cycle_start_s
                 if elapsed < period_s:
                     time.sleep(period_s - elapsed)
         finally:
@@ -139,7 +143,8 @@ class PipelineRunner:
                 metrics_file.close()
             try:
                 self.source.stop()
-            finally:
-                self.actuator.emergency_stop()
+            except Exception:
+                pass
+            self.actuator.emergency_stop()
 
         return records
