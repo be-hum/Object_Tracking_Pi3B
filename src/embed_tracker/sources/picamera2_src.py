@@ -1,5 +1,6 @@
-"""Raspberry Pi Camera V2 FrameSource using Picamera2."""
+"""Raspberry Pi Camera V2 FrameSource with optional drop-oldest slot=1 capture thread."""
 
+import threading
 import time
 from typing import Any
 import cv2
@@ -25,6 +26,10 @@ class PiCamera2Source(FrameSource):
         self._picam_factory = picam_factory
         self._picam: Any = None
         self._frame_id = 0
+        self._cond = threading.Condition()
+        self._latest: FramePacket | None = None
+        self._running = False
+        self._thread: threading.Thread | None = None
 
     def start(self) -> None:
         if self._picam_factory is None:
@@ -40,6 +45,12 @@ class PiCamera2Source(FrameSource):
         self._picam.set_controls({"FrameDurationLimits": (frame_us, frame_us)})
         self._picam.start()
         self._frame_id = 0
+        self._latest = None
+
+        if self.drop_oldest:
+            self._running = True
+            self._thread = threading.Thread(target=self._capture_loop, daemon=True)
+            self._thread.start()
 
     def _capture_once(self) -> FramePacket:
         # Picamera2 format "RGB888" stores BGR byte order directly for OpenCV.
@@ -61,12 +72,32 @@ class PiCamera2Source(FrameSource):
         self._frame_id += 1
         return pkt
 
+    def _capture_loop(self) -> None:
+        while self._running and self._picam is not None:
+            pkt = self._capture_once()
+            with self._cond:
+                self._latest = pkt
+                self._cond.notify_all()
+
     def read(self, timeout_s: float = 1.0) -> FramePacket | None:
         if self._picam is None:
             return None
-        return self._capture_once()
+        if not self.drop_oldest:
+            return self._capture_once()
+        with self._cond:
+            if self._latest is None:
+                self._cond.wait(timeout=timeout_s)
+            pkt = self._latest
+            self._latest = None
+            return pkt
 
     def stop(self) -> None:
+        self._running = False
+        with self._cond:
+            self._cond.notify_all()
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)
+            self._thread = None
         if self._picam is not None:
             try:
                 self._picam.stop()
