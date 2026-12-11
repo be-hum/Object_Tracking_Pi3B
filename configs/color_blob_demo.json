@@ -1,0 +1,35 @@
+{
+  "pipeline": {
+    "source": {
+      "type": "picamera2",
+      "params": {
+        "size": [640, 480],
+        "fps": 30,
+        "drop_oldest": true
+      }
+    },
+    "detector": {
+      "type": "color_blob",
+      "params": {
+        "h_min": 100,
+        "h_max": 130,
+        "s_min": 80,
+        "v_min": 60
+      }
+    },
+    "estimator": {
+      "type": "ema",
+      "params": {
+        "alpha": 0.45
+      }
+    },
+    "controller": {
+      "type": "profiled_homography",
+      "params": {}
+    },
+    "actuator": {
+      "type": "pca9685_laser",
+      "params": {}
+    }
+  }
+}

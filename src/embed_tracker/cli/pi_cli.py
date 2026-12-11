@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from pathlib import Path
 import signal
 import sys
 import time
@@ -167,6 +168,20 @@ def _handle_track(args: argparse.Namespace, cfg: dict[str, Any]) -> int:
     return 0
 
 
+def _handle_calibrate(args: argparse.Namespace, cfg: dict[str, Any]) -> int:
+    from embed_tracker.controllers.homography import TurretCalibrator
+    from embed_tracker.core.config import save_config
+
+    pts = json.loads(Path(args.points_json).read_text(encoding="utf-8"))
+    cal = TurretCalibrator(pts)
+    if not cal.is_calibrated:
+        raise ValueError("Calibration requires >= 4 non-collinear points")
+    cfg["calibration"]["points"] = cal.points
+    save_config(cfg, args.out_config)
+    print(json.dumps({"calibrated": True, "points": len(cal.points), "out_config": args.out_config}))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="embed-tracker-pi")
     parser.add_argument("--config", default=None)
@@ -200,6 +215,10 @@ def main(argv: list[str] | None = None) -> int:
     track_p.add_argument("--preview", action="store_true")
     track_p.add_argument("--preview-port", type=int, default=8088)
 
+    cal_p = sub.add_parser("calibrate")
+    cal_p.add_argument("--points-json", required=True, help="JSON list of {u, v, pan, tilt}")
+    cal_p.add_argument("--out-config", default="configs/optimized.json")
+
     args = parser.parse_args(argv)
     cfg = load_config(args.config)
     if args.command == "servo":
@@ -211,6 +230,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "track":
         return _handle_track(args, cfg)
+    if args.command == "calibrate":
+        return _handle_calibrate(args, cfg)
     return 1
 
 

@@ -47,7 +47,12 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     merged = copy.deepcopy(base)
     for key, val in override.items():
         if isinstance(val, dict) and isinstance(merged.get(key), dict):
-            merged[key] = _deep_merge(merged[key], val)
+            # When swapping a plugin's "type", don't bleed the previous plugin's "params".
+            if "type" in val and val["type"] != merged[key].get("type"):
+                merged[key] = copy.deepcopy(val)
+                merged[key].setdefault("params", {})
+            else:
+                merged[key] = _deep_merge(merged[key], val)
         else:
             merged[key] = copy.deepcopy(val)
     return merged
