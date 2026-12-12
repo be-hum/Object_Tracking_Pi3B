@@ -14,7 +14,7 @@ def test_load_config_merges_defaults_and_validates_bounds(tmp_path):
     cfg = load_config(cfg_file)
     assert cfg["servo"]["pan_min"] == 65.0
     assert cfg["servo"]["pan_max"] == 115.0
-    assert cfg["servo"]["tilt_channel"] == 0
+    assert cfg["servo"]["tilt_channel"] == 2
     assert cfg["servo"]["pan_channel"] == 1
     assert cfg["laser"]["gpio_pin"] == 12
 

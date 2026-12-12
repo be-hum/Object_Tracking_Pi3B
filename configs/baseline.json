@@ -36,7 +36,7 @@
     "min_us": 500,
     "max_us": 2400,
     "pan_channel": 1,
-    "tilt_channel": 0,
+    "tilt_channel": 2,
     "pan_min": 60.0,
     "pan_max": 120.0,
     "tilt_min": 60.0,
