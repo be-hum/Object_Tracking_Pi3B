@@ -38,8 +38,8 @@ DEFAULT_CONFIG = {
         "tilt_max": 130.0,
         "pan_center": 90.0,
         "tilt_center": 90.0,
-        "deadband_deg": 0.8,
-        "max_step_deg": 4.0,
+        "deadband_deg": 0.4,
+        "max_step_deg": 12.0,
         "min_us": 500,
         "max_us": 2400,
     },
@@ -48,9 +48,9 @@ DEFAULT_CONFIG = {
         "active_high": True,
     },
     "camera": {
-        "main_size": [1640, 1232],
+        "main_size": [640, 480],
         "lores_size": [640, 480],
-        "fps": 25,
+        "fps": 40,
         "hflip": True,
         "vflip": True,
     },
@@ -63,13 +63,14 @@ DEFAULT_CONFIG = {
         "v_max": 255,
         "min_radius": 8,
         "min_circularity": 0.15,
-        "ema_alpha": 0.45,
+        "ema_alpha": 0.72,
     },
     "tracking": {
-        "control_hz": 25,
-        "lost_timeout_s": 0.6,
-        "lock_stable_s": 0.2,
-        "lock_tol_deg": 2.0,
+        "control_hz": 40,
+        "lost_timeout_s": 0.5,
+        "lock_stable_s": 0.08,
+        "lock_tol_deg": 3.0,
+        "lead_time_s": 0.045,
         "calib_margin_ratio": 0.12,
     },
     "calibration": {
@@ -300,6 +301,8 @@ class TurretCalibrator:
     def __init__(self, points=None):
         self.points = []
         self.homography = None
+        self._src = None
+        self._residuals = None
         if points:
             self.set_points(points)
 
@@ -318,6 +321,8 @@ class TurretCalibrator:
     def clear(self):
         self.points = []
         self.homography = None
+        self._src = None
+        self._residuals = None
 
     def upsert_point(self, u, v, pan, tilt, tol_deg=0.5):
         """동일 각도 포인트가 있으면 갱신, 없으면 추가 후 변환 행렬을 재계산합니다."""
@@ -331,6 +336,8 @@ class TurretCalibrator:
 
     def _fit(self):
         self.homography = None
+        self._src = None
+        self._residuals = None
         if len(self.points) < 4:
             return
         src = np.array([[p["u"], p["v"]] for p in self.points], dtype=np.float64)
@@ -339,6 +346,10 @@ class TurretCalibrator:
             return
         H, _ = cv2.findHomography(src, dst, 0)
         if H is not None and np.isfinite(H).all():
+            base = cv2.perspectiveTransform(src.reshape(-1, 1, 2), H).reshape(-1, 2)
+            if np.isfinite(base).all():
+                self._src = src
+                self._residuals = dst - base
             self.homography = H
 
     @property
@@ -351,9 +362,17 @@ class TurretCalibrator:
         tilt_min, tilt_max = float(servo_cfg["tilt_min"]), float(servo_cfg["tilt_max"])
 
         if self.homography is not None:
-            pt = np.array([[[float(u), float(v)]]], dtype=np.float64)
+            u_c = max(0.0, min(1.0, float(u)))
+            v_c = max(0.0, min(1.0, float(v)))
+            pt = np.array([[[u_c, v_c]]], dtype=np.float64)
             mapped = cv2.perspectiveTransform(pt, self.homography)[0][0]
             pan, tilt = float(mapped[0]), float(mapped[1])
+            if self._src is not None and self._residuals is not None:
+                d2 = np.sum((self._src - np.array([u_c, v_c], dtype=np.float64)) ** 2, axis=1) + 0.001
+                w = 1.0 / d2
+                corr = (w[:, None] * self._residuals).sum(axis=0) / np.sum(w)
+                pan += float(corr[0])
+                tilt += float(corr[1])
         else:
             pan = float(servo_cfg["pan_center"]) + (0.5 - float(u)) * (pan_max - pan_min)
             tilt = tilt_min + float(v) * (tilt_max - tilt_min)
@@ -383,21 +402,22 @@ class TurretCalibrator:
 # 5. Pi Camera V2 비전 처리기 (vision)
 # =============================================================================
 
+_MORPH_KERNEL = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+
+
 class CameraVision:
-    """Picamera2 lores 스트림 기반 고속 비전 처리기."""
+    """Picamera2 단일 640x480 RGB888 스트림 기반 고속 비전 처리기."""
 
     def __init__(self, cam_cfg):
-        self.main_size = tuple(cam_cfg.get("main_size", (1640, 1232)))
         self.lores_size = tuple(cam_cfg.get("lores_size", (640, 480)))
-        self.fps = int(cam_cfg.get("fps", 25))
+        self.fps = int(cam_cfg.get("fps", 40))
         self.hflip = bool(cam_cfg.get("hflip", False))
         self.vflip = bool(cam_cfg.get("vflip", False))
 
         self.picam2 = Picamera2()
         config = self.picam2.create_video_configuration(
-            main={"size": self.main_size, "format": "RGB888"},
-            lores={"size": self.lores_size, "format": "YUV420"},
-            buffer_count=3,
+            main={"size": self.lores_size, "format": "RGB888"},
+            buffer_count=2,
         )
         self.picam2.configure(config)
         frame_us = int(1_000_000 / max(1, self.fps))
@@ -435,9 +455,8 @@ class CameraVision:
             pass
 
     def capture_bgr(self):
-        """lores YUV420 프레임을 읽어 BGR numpy 배열로 반환합니다."""
-        yuv = self.picam2.capture_array("lores")
-        bgr = cv2.cvtColor(yuv, cv2.COLOR_YUV2BGR_I420)
+        """RGB888(OpenCV BGR 바이트 순서) 프레임을 읽어 반전 처리 후 반환합니다."""
+        bgr = self.picam2.capture_array("main")
         if self.hflip and self.vflip:
             bgr = cv2.flip(bgr, -1)
         elif self.hflip:
@@ -447,11 +466,8 @@ class CameraVision:
         return bgr
 
     @staticmethod
-    def detect_tennis_ball(bgr, hsv_cfg):
-        """HSV 색상 + 원형도 필터로 테니스공 1개를 검출합니다."""
-        h_img, w_img = bgr.shape[:2]
-        blurred = cv2.GaussianBlur(bgr, (5, 5), 0)
-        hsv = cv2.cvtColor(blurred, cv2.COLOR_BGR2HSV)
+    def _detect_in_region(region_bgr, hsv_cfg, off_x, off_y, full_w, full_h):
+        hsv = cv2.cvtColor(region_bgr, cv2.COLOR_BGR2HSV)
 
         h_min, h_max = int(hsv_cfg["h_min"]), int(hsv_cfg["h_max"])
         s_min, s_max = int(hsv_cfg["s_min"]), int(hsv_cfg["s_max"])
@@ -464,9 +480,8 @@ class CameraVision:
             m2 = cv2.inRange(hsv, (0, s_min, v_min), (h_max, s_max, v_max))
             mask = cv2.bitwise_or(m1, m2)
 
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel, iterations=1)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=2)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, _MORPH_KERNEL, iterations=1)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, _MORPH_KERNEL, iterations=1)
 
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         min_radius = float(hsv_cfg.get("min_radius", 8))
@@ -494,16 +509,34 @@ class CameraVision:
             score = area * min(1.0, circularity)
             if score > best_score:
                 best_score = score
+                abs_cx = float(cx + off_x)
+                abs_cy = float(cy + off_y)
                 best = {
-                    "u": float(cx / w_img),
-                    "v": float(cy / h_img),
-                    "cx": float(cx),
-                    "cy": float(cy),
+                    "u": float(abs_cx / full_w),
+                    "v": float(abs_cy / full_h),
+                    "cx": abs_cx,
+                    "cy": abs_cy,
                     "radius": float(radius),
                     "circularity": round(float(circularity), 3),
                     "area": float(area),
                 }
         return best, mask
+
+    @classmethod
+    def detect_tennis_ball(cls, bgr, hsv_cfg, roi_hint=None, need_mask=False):
+        """ROI 우선 탐색 + 전체 프레임 폴백으로 고속 테니스공 검출."""
+        h_img, w_img = bgr.shape[:2]
+        if not need_mask and roi_hint is not None:
+            rx, ry, rw, rh = roi_hint
+            x0 = max(0, int(rx))
+            y0 = max(0, int(ry))
+            x1 = min(w_img, int(rx + rw))
+            y1 = min(h_img, int(ry + rh))
+            if (x1 - x0) >= 24 and (y1 - y0) >= 24:
+                best, mask = cls._detect_in_region(bgr[y0:y1, x0:x1], hsv_cfg, x0, y0, w_img, h_img)
+                if best is not None:
+                    return best, mask
+        return cls._detect_in_region(bgr, hsv_cfg, 0, 0, w_img, h_img)
 
     @staticmethod
     def detect_laser_dot(on_bgr, off_bgr=None):
@@ -619,6 +652,11 @@ class TrackerSystem:
         self._apply_servo(self.cur_pan, self.cur_tilt)
 
         self.ema_uv = None
+        self._vel_uv = (0.0, 0.0)
+        self._prev_uv = None
+        self._prev_uv_ts = None
+        self._last_roi_hint = None
+        self._last_jpeg_ts = 0.0
         self.last_seen_ts = 0.0
         self.lock_enter_ts = None
         self.last_ball = None
@@ -657,11 +695,28 @@ class TrackerSystem:
                 hsv_cfg = dict(self.cfg["hsv_ball"])
                 mode = self.mode
                 view_mode = self.view_mode
+                roi_hint = self._last_roi_hint
 
-            ball, mask = self.vision.detect_tennis_ball(bgr, hsv_cfg)
+            ball, mask = self.vision.detect_tennis_ball(
+                bgr,
+                hsv_cfg,
+                roi_hint=roi_hint,
+                need_mask=(view_mode == "mask"),
+            )
 
             with self.lock:
                 self.last_ball = ball
+                if ball is not None:
+                    pad = max(48, int(ball["radius"] * 3.0))
+                    self._last_roi_hint = (
+                        int(ball["cx"] - pad),
+                        int(ball["cy"] - pad),
+                        int(pad * 2),
+                        int(pad * 2),
+                    )
+                else:
+                    self._last_roi_hint = None
+
                 now = time.time()
                 ctrl_period = 1.0 / max(1, int(self.cfg["tracking"]["control_hz"]))
                 if mode == "TRACK" and (now - last_ctrl_ts) >= ctrl_period:
@@ -671,15 +726,17 @@ class TrackerSystem:
                     last_ctrl_ts = now
                     self._step_manual()
 
-                annotated = self._draw_overlay(bgr.copy(), ball)
-                ok_a, buf_a = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 75])
-                if ok_a:
-                    self.latest_jpeg = buf_a.tobytes()
-                if view_mode == "mask":
-                    mask_bgr = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)
-                    ok_m, buf_m = cv2.imencode(".jpg", mask_bgr, [cv2.IMWRITE_JPEG_QUALITY, 70])
-                    if ok_m:
-                        self.latest_mask_jpeg = buf_m.tobytes()
+                if (now - self._last_jpeg_ts) >= 0.05 or self.latest_jpeg is None:
+                    self._last_jpeg_ts = now
+                    annotated = self._draw_overlay(bgr.copy(), ball)
+                    ok_a, buf_a = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 72])
+                    if ok_a:
+                        self.latest_jpeg = buf_a.tobytes()
+                    if view_mode == "mask":
+                        mask_bgr = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)
+                        ok_m, buf_m = cv2.imencode(".jpg", mask_bgr, [cv2.IMWRITE_JPEG_QUALITY, 68])
+                        if ok_m:
+                            self.latest_mask_jpeg = buf_m.tobytes()
 
                 dt = max(1e-4, time.time() - t0)
                 self.fps = round(0.8 * self.fps + 0.2 * (1.0 / dt), 1) if self.fps else round(1.0 / dt, 1)
@@ -697,18 +754,34 @@ class TrackerSystem:
     def _step_tracking(self, ball, now):
         s_cfg = self.cfg["servo"]
         t_cfg = self.cfg["tracking"]
-        alpha = float(self.cfg["hsv_ball"].get("ema_alpha", 0.45))
+        alpha = max(0.55, float(self.cfg["hsv_ball"].get("ema_alpha", 0.72)))
+        lead_s = float(t_cfg.get("lead_time_s", 0.045))
 
         if ball is not None:
             self.last_seen_ts = now
             if self.ema_uv is None:
                 self.ema_uv = (ball["u"], ball["v"])
+                self._vel_uv = (0.0, 0.0)
             else:
                 self.ema_uv = (
                     alpha * ball["u"] + (1.0 - alpha) * self.ema_uv[0],
                     alpha * ball["v"] + (1.0 - alpha) * self.ema_uv[1],
                 )
-            pred_p, pred_t = self.calibrator.predict(self.ema_uv[0], self.ema_uv[1], s_cfg)
+                if self._prev_uv is not None and self._prev_uv_ts is not None:
+                    dt_uv = now - self._prev_uv_ts
+                    if 0.005 <= dt_uv <= 0.25:
+                        raw_vu = max(-1.8, min(1.8, (self.ema_uv[0] - self._prev_uv[0]) / dt_uv))
+                        raw_vv = max(-1.8, min(1.8, (self.ema_uv[1] - self._prev_uv[1]) / dt_uv))
+                        self._vel_uv = (
+                            0.5 * raw_vu + 0.5 * self._vel_uv[0],
+                            0.5 * raw_vv + 0.5 * self._vel_uv[1],
+                        )
+            self._prev_uv = self.ema_uv
+            self._prev_uv_ts = now
+
+            lead_u = max(0.0, min(1.0, self.ema_uv[0] + self._vel_uv[0] * lead_s))
+            lead_v = max(0.0, min(1.0, self.ema_uv[1] + self._vel_uv[1] * lead_s))
+            pred_p, pred_t = self.calibrator.predict(lead_u, lead_v, s_cfg)
             self.target_pan, self.target_tilt = pred_p, pred_t
 
             new_p, mp = move_towards(self.cur_pan, pred_p, float(s_cfg["max_step_deg"]), float(s_cfg["deadband_deg"]))
@@ -737,6 +810,9 @@ class TrackerSystem:
                 self.state = "LOST"
             else:
                 self.ema_uv = None
+                self._vel_uv = (0.0, 0.0)
+                self._prev_uv = None
+                self._prev_uv_ts = None
                 self.state = "SEARCH"
 
     def _draw_overlay(self, img, ball):
@@ -794,6 +870,10 @@ class TrackerSystem:
                 self.mode = "TRACK"
                 self.state = "SEARCH"
                 self.ema_uv = None
+                self._vel_uv = (0.0, 0.0)
+                self._prev_uv = None
+                self._prev_uv_ts = None
+                self._last_roi_hint = None
                 self.lock_enter_ts = None
                 self.laser.set_on(False)
                 return

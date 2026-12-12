@@ -40,6 +40,8 @@ class TurretCalibrator:
     def __init__(self, points: list[dict[str, Any]] | None = None):
         self.points: list[dict[str, float]] = []
         self.homography: np.ndarray | None = None
+        self._src: np.ndarray | None = None
+        self._residuals: np.ndarray | None = None
         if points:
             self.set_points(points)
 
@@ -79,6 +81,8 @@ class TurretCalibrator:
 
     def _fit(self) -> None:
         self.homography = None
+        self._src = None
+        self._residuals = None
         pts = self._deduped_points()
         if len(pts) < 4:
             return
@@ -91,6 +95,10 @@ class TurretCalibrator:
             return
         if abs(float(np.linalg.det(H))) <= 1e-6:
             return
+        base = cv2.perspectiveTransform(src.reshape(-1, 1, 2), H).reshape(-1, 2)
+        if np.isfinite(base).all():
+            self._src = src
+            self._residuals = dst - base
         self.homography = H
 
     @property
@@ -106,8 +114,15 @@ class TurretCalibrator:
             pts = np.array([[[u_c, v_c]]], dtype=np.float64)
             mapped = cv2.perspectiveTransform(pts, self.homography)[0][0]
             if np.isfinite(mapped).all():
-                pan = clamp_angle(float(mapped[0]), servo_cfg["pan_min"], servo_cfg["pan_max"])
-                tilt = clamp_angle(float(mapped[1]), servo_cfg["tilt_min"], servo_cfg["tilt_max"])
+                pan_val, tilt_val = float(mapped[0]), float(mapped[1])
+                if self._src is not None and self._residuals is not None:
+                    d2 = np.sum((self._src - np.array([u_c, v_c], dtype=np.float64)) ** 2, axis=1) + 0.001
+                    w = 1.0 / d2
+                    corr = (w[:, None] * self._residuals).sum(axis=0) / np.sum(w)
+                    pan_val += float(corr[0])
+                    tilt_val += float(corr[1])
+                pan = clamp_angle(pan_val, servo_cfg["pan_min"], servo_cfg["pan_max"])
+                tilt = clamp_angle(tilt_val, servo_cfg["tilt_min"], servo_cfg["tilt_max"])
                 return pan, tilt
 
         # Safe linear fallback around configured center/horizon when uncalibrated

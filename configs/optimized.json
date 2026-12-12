@@ -4,7 +4,7 @@
       "type": "picamera2",
       "params": {
         "size": [640, 480],
-        "fps": 30,
+        "fps": 40,
         "hflip": true,
         "vflip": true,
         "drop_oldest": true
@@ -19,15 +19,15 @@
     "estimator": {
       "type": "kalman",
       "params": {
-        "lead_time_s": 0.03
+        "lead_time_s": 0.045
       }
     },
     "controller": {
       "type": "profiled_homography",
       "params": {
-        "deadband_enter_deg": 0.7,
-        "deadband_exit_deg": 1.3,
-        "max_step_deg": 3.5
+        "deadband_enter_deg": 0.4,
+        "deadband_exit_deg": 0.9,
+        "max_step_deg": 12.0
       }
     },
     "actuator": {
@@ -36,9 +36,14 @@
     }
   },
   "servo": {
+    "tilt_channel": 2,
     "pan_min": 50.0,
     "pan_max": 130.0,
     "tilt_min": 90.0,
     "tilt_max": 130.0
+  },
+  "tracking": {
+    "control_hz": 40.0,
+    "lost_timeout_s": 0.5
   }
 }

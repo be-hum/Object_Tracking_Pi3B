@@ -304,6 +304,6 @@ def test_calibrator_keeps_edge_points_on_nonlinear_9point_grid():
     servo_cfg = {**DEFAULT_CONFIG["servo"], "pan_min": 50.0, "pan_max": 130.0, "tilt_min": 90.0, "tilt_max": 130.0}
     for p in pts:
         pred_pan, pred_tilt = cal.predict(p["u"], p["v"], servo_cfg)
-        assert abs(pred_pan - p["pan"]) < 3.0
-        assert abs(pred_tilt - p["tilt"]) < 4.0
+        assert abs(pred_pan - p["pan"]) < 0.6
+        assert abs(pred_tilt - p["tilt"]) < 0.6
 
