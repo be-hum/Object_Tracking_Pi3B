@@ -53,6 +53,12 @@ from embed_tracker.ssh_remote.client import RemoteServoSession
 
 with RemoteServoSession(host="lan-pi") as s:
     s.center()
-    s.set_angles(100.0, 85.0)
+    s.set_angles(100.0, 95.0)
     s.set_laser(armed=True, on=True)
 ```
+
+## 형상관리 · 실기 브링업 문서
+- 설계 명세서: [2026-12-11-embed-tracker-design.md](docs/superpowers/specs/2026-12-11-embed-tracker-design.md)
+- 구현 계획서: [2026-12-11-embed-tracker.md](docs/superpowers/plans/2026-12-11-embed-tracker.md)
+- 실기 브링업 · 오차 개선 로그: [2026-12-12-hardware-bringup-and-calibration-log.md](docs/experiments/2026-12-12-hardware-bringup-and-calibration-log.md)
+- 단일 파일 웹 UI 통합본: [scripts/tracker_standalone.py](scripts/tracker_standalone.py)

@@ -285,3 +285,25 @@ def test_profiled_controller_dt_accel_limiting():
     cmd = ctrl.compute(far, pose, dt=0.05)
     # Max displacement under 100 deg/s^2 over 0.05s from v0=0 is <= 0.25 deg
     assert 0.0 < (cmd.pan_deg - 90.0) <= 0.26
+
+
+def test_calibrator_keeps_edge_points_on_nonlinear_9point_grid():
+    pts = [
+        {"u": 0.928, "v": 0.392, "pan": 59.6, "tilt": 94.8},
+        {"u": 0.445, "v": 0.394, "pan": 90.0, "tilt": 94.8},
+        {"u": 0.028, "v": 0.402, "pan": 120.4, "tilt": 94.8},
+        {"u": 0.031, "v": 0.598, "pan": 120.4, "tilt": 110.0},
+        {"u": 0.444, "v": 0.564, "pan": 90.0, "tilt": 110.0},
+        {"u": 0.953, "v": 0.637, "pan": 59.6, "tilt": 110.0},
+        {"u": 0.953, "v": 0.770, "pan": 59.6, "tilt": 125.2},
+        {"u": 0.444, "v": 0.751, "pan": 90.0, "tilt": 125.2},
+        {"u": 0.039, "v": 0.766, "pan": 120.4, "tilt": 125.2},
+    ]
+    cal = TurretCalibrator(pts)
+    assert cal.is_calibrated is True
+    servo_cfg = {**DEFAULT_CONFIG["servo"], "pan_min": 50.0, "pan_max": 130.0, "tilt_min": 90.0, "tilt_max": 130.0}
+    for p in pts:
+        pred_pan, pred_tilt = cal.predict(p["u"], p["v"], servo_cfg)
+        assert abs(pred_pan - p["pan"]) < 3.0
+        assert abs(pred_tilt - p["tilt"]) < 4.0
+
