@@ -749,11 +749,12 @@ class TrackerSystem:
         if ball is not None:
             cx, cy, r = int(ball["cx"]), int(ball["cy"]), int(ball["radius"])
             color = (0, 0, 255) if self.state == "LOCKED" else (0, 255, 0)
+            pct = min(100, max(0, int(round(float(ball["circularity"]) * 100))))
             cv2.circle(img, (cx, cy), r, color, 2)
             cv2.circle(img, (cx, cy), 3, color, -1)
             cv2.putText(
                 img,
-                f"Ball c={ball['circularity']}",
+                f"Ball {pct}%",
                 (cx - r, max(16, cy - r - 6)),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.5,
@@ -998,6 +999,8 @@ HTML_PAGE = """<!doctype html>
     <label>S min / V min: <span id="lbl_sv">85 / 65</span></label>
     <input type="range" id="s_min" min="0" max="255" value="85" oninput="sendHsv()">
     <input type="range" id="v_min" min="0" max="255" value="65" oninput="sendHsv()">
+    <label>최소 원형 일치율: <span id="lbl_circ">45%</span></label>
+    <input type="range" id="min_circ" min="0" max="95" step="5" value="45" oninput="sendHsv()">
     <div class="row"><button onclick="saveCfg()">현재 설정 저장</button></div>
   </div>
 </div>
@@ -1035,9 +1038,11 @@ function sendManual() {
 }
 function sendHsv() {
   editingHsv = true;
-  const body = {h_min:+h_min.value, h_max:+h_max.value, s_min:+s_min.value, v_min:+v_min.value};
+  const circPct = +min_circ.value;
+  const body = {h_min:+h_min.value, h_max:+h_max.value, s_min:+s_min.value, v_min:+v_min.value, min_circularity: +(circPct / 100).toFixed(2)};
   lbl_h.textContent = `${body.h_min}~${body.h_max}`;
   lbl_sv.textContent = `${body.s_min} / ${body.v_min}`;
+  lbl_circ.textContent = `${circPct}%`;
   api('/api/hsv', body).finally(() => setTimeout(() => editingHsv=false, 300));
 }
 img.addEventListener('click', async e => {
@@ -1068,8 +1073,11 @@ async function poll() {
     if (!editingHsv) {
       h_min.value = state.hsv_ball.h_min; h_max.value = state.hsv_ball.h_max;
       s_min.value = state.hsv_ball.s_min; v_min.value = state.hsv_ball.v_min;
+      const circPct = Math.round((state.hsv_ball.min_circularity || 0) * 100);
+      min_circ.value = circPct;
       lbl_h.textContent = `${state.hsv_ball.h_min}~${state.hsv_ball.h_max}`;
       lbl_sv.textContent = `${state.hsv_ball.s_min} / ${state.hsv_ball.v_min}`;
+      lbl_circ.textContent = `${circPct}%`;
     }
     calib_info.textContent = `${state.calib_points}점 (행렬:${state.calibrated?'OK':'미완료'}) - ${state.calib_msg}`;
     const rp = (state.pan - state.servo.pan_center).toFixed(1);
@@ -1166,6 +1174,8 @@ def api_hsv():
         for k in ("h_min", "h_max", "s_min", "s_max", "v_min", "v_max"):
             if k in data:
                 sys_mgr.cfg["hsv_ball"][k] = int(data[k])
+        if "min_circularity" in data:
+            sys_mgr.cfg["hsv_ball"]["min_circularity"] = max(0.0, min(1.0, float(data["min_circularity"])))
     return jsonify(ok=True)
 
 

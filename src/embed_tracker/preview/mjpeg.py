@@ -22,7 +22,18 @@ def annotate_frame(
         cv2.rectangle(canvas, (rx, ry), (rx + rw, ry + rh), (255, 200, 0), 1)
     if det is not None:
         cx, cy = int(det.u * pkt.width), int(det.v * pkt.height)
-        cv2.circle(canvas, (cx, cy), max(4, int(det.radius_px)), (0, 255, 0), 2)
+        r = max(4, int(det.radius_px))
+        cv2.circle(canvas, (cx, cy), r, (0, 255, 0), 2)
+        pct = min(100, max(0, int(round(det.confidence * 100))))
+        cv2.putText(
+            canvas,
+            f"Ball {pct}%",
+            (max(4, cx - r), max(16, cy - r - 6)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.5,
+            (0, 255, 0),
+            1,
+        )
     if state is not None and state.visible:
         px, py = int(state.u * pkt.width), int(state.v * pkt.height)
         cv2.drawMarker(canvas, (px, py), (255, 0, 255), cv2.MARKER_CROSS, 14, 2)
