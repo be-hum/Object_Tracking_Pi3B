@@ -86,8 +86,7 @@ class TurretCalibrator:
         dst = np.array([[p["pan"], p["tilt"]] for p in pts], dtype=np.float64)
         if not _is_non_degenerate_2d(src, min_sv=1e-3) or not _is_non_degenerate_2d(dst, min_sv=0.5):
             return
-        method = cv2.RANSAC if len(pts) >= 6 else 0
-        H, _ = cv2.findHomography(src, dst, method, 2.0)
+        H, _ = cv2.findHomography(src, dst, 0)
         if H is None or not np.isfinite(H).all():
             return
         if abs(float(np.linalg.det(H))) <= 1e-6:
