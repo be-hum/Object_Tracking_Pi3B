@@ -5,6 +5,8 @@
       "params": {
         "size": [640, 480],
         "fps": 30,
+        "hflip": true,
+        "vflip": true,
         "drop_oldest": true
       }
     },
