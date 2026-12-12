@@ -111,11 +111,14 @@ class TurretCalibrator:
                 tilt = clamp_angle(float(mapped[1]), servo_cfg["tilt_min"], servo_cfg["tilt_max"])
                 return pan, tilt
 
-        # Safe linear fallback around configured center when uncalibrated
+        # Safe linear fallback around configured center/horizon when uncalibrated
         pan_span = float(servo_cfg["pan_max"]) - float(servo_cfg["pan_min"])
         tilt_span = float(servo_cfg["tilt_max"]) - float(servo_cfg["tilt_min"])
         pan = float(servo_cfg["pan_center"]) + (u_c - 0.5) * pan_span * 0.8
-        tilt = float(servo_cfg["tilt_center"]) + (0.5 - v_c) * tilt_span * 0.8
+        if float(servo_cfg["tilt_center"]) <= float(servo_cfg["tilt_min"]) + 1e-6:
+            tilt = float(servo_cfg["tilt_min"]) + v_c * tilt_span
+        else:
+            tilt = float(servo_cfg["tilt_center"]) + (0.5 - v_c) * tilt_span * 0.8
         return (
             clamp_angle(pan, servo_cfg["pan_min"], servo_cfg["pan_max"]),
             clamp_angle(tilt, servo_cfg["tilt_min"], servo_cfg["tilt_max"]),
