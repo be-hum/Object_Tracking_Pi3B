@@ -17,13 +17,19 @@ class TennisBallDetector(TargetDetector):
         v_min: int = 60,
         v_max: int = 255,
         min_radius_px: float = 6.0,
+        max_radius_px: float = 140.0,
         min_circularity: float = 0.45,
+        min_fill_ratio: float = 0.50,
+        max_aspect_ratio: float = 1.60,
         use_roi: bool = False,
     ):
         self.lower = np.array([h_min, s_min, v_min], dtype=np.uint8)
         self.upper = np.array([h_max, s_max, v_max], dtype=np.uint8)
         self.min_radius_px = float(min_radius_px)
+        self.max_radius_px = float(max_radius_px)
         self.min_circularity = float(min_circularity)
+        self.min_fill_ratio = float(min_fill_ratio)
+        self.max_aspect_ratio = float(max_aspect_ratio)
         self.use_roi = bool(use_roi)
         self.last_used_roi = False
         self._kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
@@ -58,12 +64,17 @@ class TennisBallDetector(TargetDetector):
             if circularity < self.min_circularity:
                 continue
             (cx, cy), radius = cv2.minEnclosingCircle(cnt)
-            if radius < self.min_radius_px:
+            if radius < self.min_radius_px or radius > self.max_radius_px:
                 continue
-            score = area * min(1.0, circularity)
+            fill_ratio = area / (math.pi * (radius ** 2))
+            if fill_ratio < self.min_fill_ratio:
+                continue
+            x, y, bw, bh = cv2.boundingRect(cnt)
+            if bw <= 0 or bh <= 0 or max(bw / bh, bh / bw) > self.max_aspect_ratio:
+                continue
+            score = area * (min(1.0, circularity) ** 3) * min(1.0, fill_ratio)
             if score > best_score:
                 best_score = score
-                x, y, bw, bh = cv2.boundingRect(cnt)
                 abs_cx = float(cx + offset_x)
                 abs_cy = float(cy + offset_y)
                 best_det = Detection(

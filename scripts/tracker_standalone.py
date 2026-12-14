@@ -56,13 +56,14 @@ DEFAULT_CONFIG = {
     },
     "hsv_ball": {
         "h_min": 22,
-        "h_max": 88,
-        "s_min": 60,
+        "h_max": 58,
+        "s_min": 95,
         "s_max": 255,
-        "v_min": 50,
+        "v_min": 70,
         "v_max": 255,
         "min_radius": 8,
-        "min_circularity": 0.15,
+        "max_radius": 140,
+        "min_circularity": 0.50,
         "ema_alpha": 0.72,
     },
     "tracking": {
@@ -485,8 +486,9 @@ class CameraVision:
 
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         min_radius = float(hsv_cfg.get("min_radius", 8))
+        max_radius = float(hsv_cfg.get("max_radius", 140))
         min_area = math.pi * (min_radius ** 2)
-        min_circ = float(hsv_cfg.get("min_circularity", 0.45))
+        min_circ = float(hsv_cfg.get("min_circularity", 0.50))
 
         best = None
         best_score = 0.0
@@ -501,12 +503,15 @@ class CameraVision:
             if circularity < min_circ:
                 continue
             (cx, cy), radius = cv2.minEnclosingCircle(cnt)
-            if radius < min_radius:
+            if radius < min_radius or radius > max_radius:
                 continue
             fill_ratio = area / (math.pi * (radius ** 2))
-            if min_circ >= 0.35 and fill_ratio < 0.42:
+            if min_circ >= 0.30 and fill_ratio < 0.50:
                 continue
-            score = area * min(1.0, circularity)
+            _, _, bw, bh = cv2.boundingRect(cnt)
+            if bw <= 0 or bh <= 0 or max(bw / bh, bh / bw) > 1.60:
+                continue
+            score = area * (min(1.0, circularity) ** 3) * min(1.0, fill_ratio)
             if score > best_score:
                 best_score = score
                 abs_cx = float(cx + off_x)
@@ -578,7 +583,7 @@ class CameraVision:
         }
 
     @staticmethod
-    def sample_hsv(bgr, u, v, box_half=6):
+    def sample_hsv(bgr, u, v, box_half=4):
         """클릭 지점 주변의 HSV 분포로 테니스공 임계값을 추천합니다."""
         h_img, w_img = bgr.shape[:2]
         cx = max(box_half, min(w_img - 1 - box_half, int(u * w_img)))
@@ -587,14 +592,14 @@ class CameraVision:
         hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV).reshape(-1, 3)
         h_vals, s_vals, v_vals = hsv[:, 0], hsv[:, 1], hsv[:, 2]
         h_med = int(np.median(h_vals))
-        s_low = int(np.percentile(s_vals, 15))
-        v_low = int(np.percentile(v_vals, 15))
+        s_low = int(np.percentile(s_vals, 20))
+        v_low = int(np.percentile(v_vals, 20))
         return {
-            "h_min": max(0, h_med - 12),
-            "h_max": min(179, h_med + 12),
-            "s_min": max(40, s_low - 45),
+            "h_min": max(0, h_med - 10),
+            "h_max": min(179, h_med + 10),
+            "s_min": max(75, s_low - 25),
             "s_max": 255,
-            "v_min": max(40, v_low - 50),
+            "v_min": max(55, v_low - 35),
             "v_max": 255,
         }
 
