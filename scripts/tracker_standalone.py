@@ -38,6 +38,8 @@ DEFAULT_CONFIG = {
         "tilt_max": 130.0,
         "pan_center": 90.0,
         "tilt_center": 90.0,
+        "pan_backlash_deg": 0.0,
+        "tilt_backlash_deg": 0.0,
         "deadband_deg": 0.4,
         "max_step_deg": 12.0,
         "min_us": 500,
@@ -392,9 +394,8 @@ class TurretCalibrator:
         pans = [round(p0 + pm, 1), round((p0 + p1) / 2.0, 1), round(p1 - pm, 1)]
         tilts = [round(t0 + tm, 1), round((t0 + t1) / 2.0, 1), round(t1 - tm, 1)]
         grid = []
-        for idx, t in enumerate(tilts):
-            row = pans if idx % 2 == 0 else list(reversed(pans))
-            for p in row:
+        for t in tilts:
+            for p in pans:
                 grid.append((p, t))
         return grid
 
@@ -553,26 +554,23 @@ class CameraVision:
             score = cv2.addWeighted(r, 0.7, cv2.cvtColor(diff, cv2.COLOR_BGR2GRAY), 0.3, 0)
             score = cv2.GaussianBlur(score, (5, 5), 0)
             _, max_val, _, max_loc = cv2.minMaxLoc(score)
-            if max_val < 28:
-                return None
-            return {
-                "u": float(max_loc[0] / w_img),
-                "v": float(max_loc[1] / h_img),
-                "cx": float(max_loc[0]),
-                "cy": float(max_loc[1]),
-                "strength": float(max_val),
-            }
+            if max_val >= 24:
+                return {
+                    "u": float(max_loc[0] / w_img),
+                    "v": float(max_loc[1] / h_img),
+                    "cx": float(max_loc[0]),
+                    "cy": float(max_loc[1]),
+                    "strength": float(max_val),
+                }
 
-        hsv = cv2.cvtColor(on_bgr, cv2.COLOR_BGR2HSV)
-        m_red1 = cv2.inRange(hsv, (0, 70, 200), (12, 255, 255))
-        m_red2 = cv2.inRange(hsv, (165, 70, 200), (179, 255, 255))
-        mask = cv2.bitwise_or(m_red1, m_red2)
-        if cv2.countNonZero(mask) == 0:
-            return None
-        _, _, r = cv2.split(on_bgr)
-        masked_r = cv2.bitwise_and(r, r, mask=mask)
-        _, max_val, _, max_loc = cv2.minMaxLoc(masked_r)
-        if max_val < 200:
+        work = on_bgr.copy()
+        work[:35, :] = 0
+        _, g, r = cv2.split(work)
+        rg = np.maximum(0, r.astype(np.int16) - g.astype(np.int16)).astype(np.float32)
+        halo = cv2.GaussianBlur(rg, (7, 7), 0)
+        score = halo * (0.1 + (r >= 235).astype(np.float32))
+        _, max_val, _, max_loc = cv2.minMaxLoc(score)
+        if max_val < 18.0:
             return None
         return {
             "u": float(max_loc[0] / w_img),
@@ -652,8 +650,13 @@ class TrackerSystem:
 
         self.cur_pan = float(s_cfg["pan_center"])
         self.cur_tilt = float(s_cfg["tilt_center"])
+        self._pan_dir = 1
+        self._tilt_dir = 1
         self.target_pan = self.cur_pan
         self.target_tilt = self.cur_tilt
+        if float(s_cfg.get("pan_backlash_deg", 0.0)) > 0 or float(s_cfg.get("tilt_backlash_deg", 0.0)) > 0:
+            self._apply_servo(float(s_cfg["pan_min"]), float(s_cfg["tilt_min"]))
+            time.sleep(0.18)
         self._apply_servo(self.cur_pan, self.cur_tilt)
 
         self.ema_uv = None
@@ -680,8 +683,20 @@ class TrackerSystem:
         s_cfg = self.cfg["servo"]
         p = clamp(pan, s_cfg["pan_min"], s_cfg["pan_max"])
         t = clamp(tilt, s_cfg["tilt_min"], s_cfg["tilt_max"])
-        self.servo.set_angle(int(s_cfg["pan_channel"]), p, min_us=int(s_cfg["min_us"]), max_us=int(s_cfg["max_us"]))
-        self.servo.set_angle(int(s_cfg["tilt_channel"]), t, min_us=int(s_cfg["min_us"]), max_us=int(s_cfg["max_us"]))
+        if p > self.cur_pan + 0.2:
+            self._pan_dir = 1
+        elif p < self.cur_pan - 0.2:
+            self._pan_dir = -1
+        if t > self.cur_tilt + 0.2:
+            self._tilt_dir = 1
+        elif t < self.cur_tilt - 0.2:
+            self._tilt_dir = -1
+        pan_b = max(0.0, float(s_cfg.get("pan_backlash_deg", 0.0)))
+        tilt_b = max(0.0, float(s_cfg.get("tilt_backlash_deg", 0.0)))
+        hw_p = clamp(p - (pan_b if self._pan_dir < 0 else 0.0), 0.0, 180.0)
+        hw_t = clamp(t - (tilt_b if self._tilt_dir < 0 else 0.0), 0.0, 180.0)
+        self.servo.set_angle(int(s_cfg["pan_channel"]), hw_p, min_us=int(s_cfg["min_us"]), max_us=int(s_cfg["max_us"]))
+        self.servo.set_angle(int(s_cfg["tilt_channel"]), hw_t, min_us=int(s_cfg["min_us"]), max_us=int(s_cfg["max_us"]))
         self.cur_pan = p
         self.cur_tilt = t
 
@@ -942,13 +957,26 @@ class TrackerSystem:
         def _worker():
             try:
                 for idx, (p, t) in enumerate(list(self.calib_grid)):
+                    need_prestep = False
                     with self.lock:
                         if not self.calib_auto_running or self.mode != "CALIBRATE":
                             return
                         self.calib_idx = idx
                         self.laser.set_on(False)
-                        self._apply_servo(p, t)
+                        s_cfg = self.cfg["servo"]
+                        if idx == 0 or p < self.cur_pan - 0.1 or t < self.cur_tilt - 0.1:
+                            need_prestep = True
+                            self._apply_servo(
+                                max(float(s_cfg["pan_min"]), p - 4.0),
+                                max(float(s_cfg["tilt_min"]), t - 6.0),
+                            )
                         self.calib_msg = f"자동 스캔 {idx + 1}/{len(self.calib_grid)} ({p}°, {t}°) ..."
+                    if need_prestep:
+                        time.sleep(0.22)
+                    with self.lock:
+                        if not self.calib_auto_running or self.mode != "CALIBRATE":
+                            return
+                        self._apply_servo(p, t)
                     time.sleep(0.32)
                     with self.lock:
                         off_bgr = None if self.latest_bgr is None else self.latest_bgr.copy()
